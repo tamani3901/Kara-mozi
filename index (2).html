@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>カラーASCII動画再生プレイヤー</title>
+  <style>
+    html, body {
+      margin: 0;
+      background: black;
+      color: white;
+      font-family: monospace;
+      height: 100%;
+      overflow: hidden;
+    }
+    #controls {
+      padding: 10px;
+      text-align: center;
+    }
+    #ascii {
+      white-space: pre;
+      font-size: 3px;
+      line-height: 3px;
+      letter-spacing: 0.5px;
+      overflow: hidden;
+      text-align: left;
+      width: 100vw;
+    }
+    video, canvas {
+      display: none;
+    }
+    button {
+      margin: 0 5px;
+    }
+  </style>
+</head>
+<body>
+  <div id="controls">
+    <input type="file" id="upload" accept="video/*" />
+    <button id="playBtn" disabled>再生／一時停止</button>
+    <button id="restartBtn" disabled>最初から再生</button>
+  </div>
+
+  <pre id="ascii">ここにカラーASCIIが表示されるよ</pre>
+  <video id="video"></video>
+  <canvas id="canvas"></canvas>
+
+  <script>
+    const chars = "@%#*+=-:. ";
+    const asciiEl = document.getElementById("ascii");
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const upload = document.getElementById("upload");
+    const playBtn = document.getElementById("playBtn");
+    const restartBtn = document.getElementById("restartBtn");
+
+    let animationId = null;
+
+    function getCharSize() {
+      const span = document.createElement("span");
+      span.textContent = "A";
+      span.style.font = getComputedStyle(asciiEl).font;
+      span.style.position = "absolute";
+      span.style.visibility = "hidden";
+      document.body.appendChild(span);
+      const width = span.offsetWidth;
+      const height = span.offsetHeight;
+      document.body.removeChild(span);
+      return { width, height };
+    }
+    const charSize = getCharSize();
+
+    function safeRepeat(char, count) {
+      return Number.isFinite(count) && count > 0 ? char.repeat(Math.floor(count)) : "";
+    }
+
+    function getDisplayAreaSize() {
+      const maxWidth = window.innerWidth;
+      const maxHeight = window.innerHeight - 110;
+      const targetHeight = maxWidth * 9 / 16;
+      if (targetHeight <= maxHeight) {
+        return { width: maxWidth, height: targetHeight };
+      } else {
+        const targetWidth = maxHeight * 16 / 9;
+        return { width: targetWidth, height: maxHeight };
+      }
+    }
+
+    function drawAscii() {
+      if (video.paused || video.ended) {
+        cancelAnimationFrame(animationId);
+        playBtn.textContent = "再生／一時停止";
+        return;
+      }
+
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const frame = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+
+      const asciiWidth = canvas.width;
+      const asciiHeight = canvas.height;
+
+      const { width: dispW, height: dispH } = getDisplayAreaSize();
+      const maxCols = Math.floor(dispW / charSize.width);
+      const maxRows = Math.floor(dispH / charSize.height);
+      const padRowsTop = Math.floor((maxRows - asciiHeight) / 2);
+      const padRowsBottom = maxRows - asciiHeight - padRowsTop;
+      const padColsLeft = Math.floor((maxCols - asciiWidth) / 2);
+      const padColsRight = maxCols - asciiWidth - padColsLeft;
+
+      let html = "";
+
+      for (let i = 0; i < padRowsTop; i++) {
+        html += safeRepeat("&nbsp;", maxCols) + "<br>";
+      }
+
+      for (let y = 0; y < asciiHeight; y++) {
+        html += safeRepeat("&nbsp;", padColsLeft);
+        for (let x = 0; x < asciiWidth; x++) {
+          const i = (y * asciiWidth + x) * 4;
+          const r = frame[i];
+          const g = frame[i + 1];
+          const b = frame[i + 2];
+          const avg = (r + g + b) / 3;
+          const char = chars[Math.floor(avg / 256 * chars.length)] || " ";
+          html += `<span style="color: rgb(${r},${g},${b})">${char}</span>`;
+        }
+        html += safeRepeat("&nbsp;", padColsRight);
+        html += "<br>";
+      }
+
+      for (let i = 0; i < padRowsBottom; i++) {
+        html += safeRepeat("&nbsp;", maxCols) + "<br>";
+      }
+
+      asciiEl.innerHTML = html;
+      animationId = requestAnimationFrame(drawAscii);
+    }
+
+    upload.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      video.src = URL.createObjectURL(file);
+      video.load();
+      playBtn.disabled = false;
+      restartBtn.disabled = false;
+    });
+
+    playBtn.addEventListener("click", () => {
+      if (video.paused) {
+        video.play();
+        playBtn.textContent = "一時停止";
+        drawAscii();
+      } else {
+        video.pause();
+        playBtn.textContent = "再生／一時停止";
+      }
+    });
+
+    restartBtn.addEventListener("click", () => {
+      video.currentTime = 0;
+      video.play();
+      playBtn.textContent = "一時停止";
+      drawAscii();
+    });
+
+    video.addEventListener("loadedmetadata", () => {
+      const { width: dispW, height: dispH } = getDisplayAreaSize();
+      const videoRatio = video.videoWidth / video.videoHeight;
+      const displayRatio = dispW / dispH;
+
+      let canvasW, canvasH;
+
+      if (displayRatio > videoRatio) {
+        canvasH = Math.floor(dispH / charSize.height * 0.85);
+        canvasW = Math.floor(canvasH * videoRatio);
+      } else {
+        canvasW = Math.floor(dispW / charSize.width * 0.9);
+        canvasH = Math.floor(canvasW / videoRatio);
+      }
+
+      canvas.width = canvasW;
+      canvas.height = canvasH;
+
+      asciiEl.style.width = `${dispW}px`;
+      asciiEl.style.height = `${dispH}px`;
+    });
+
+    window.addEventListener("resize", () => {
+      if (video.readyState >= 1) {
+        const evt = new Event("loadedmetadata");
+        video.dispatchEvent(evt);
+      }
+    });
+
+    video.addEventListener("ended", () => {
+      playBtn.textContent = "再生／一時停止";
+      cancelAnimationFrame(animationId);
+    });
+  </script>
+</body>
+</html>
